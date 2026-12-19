@@ -280,15 +280,28 @@ function safeImageUrl(value){
 async function loadProducts(){
   productsBox.textContent = "Loading products...";
 
-  const {data,error} = await db
+  // First try loading the gallery column. If it is unavailable or restricted,
+  // retry the original product query so the store still displays products.
+  let {data,error} = await db
     .from("products")
     .select("id,product_name,barcode,category,mrp,selling_price,image_url,image_urls,description,is_active")
     .eq("is_active",true)
     .order("product_name");
 
   if(error){
+    console.warn("Gallery column query failed; retrying standard product query:", error);
+    const retry = await db
+      .from("products")
+      .select("id,product_name,barcode,category,mrp,selling_price,image_url,description,is_active")
+      .eq("is_active",true)
+      .order("product_name");
+    data = retry.data;
+    error = retry.error;
+  }
+
+  if(error){
     productsBox.textContent = "Unable to load products. Please refresh.";
-    console.error(error);
+    console.error("Product loading failed:", error);
     return;
   }
 
@@ -307,6 +320,7 @@ async function loadProducts(){
   loadCategories();
   renderProducts();
 }
+
 
 /* CATEGORIES */
 function loadCategories(){
