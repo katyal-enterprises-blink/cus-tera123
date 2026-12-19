@@ -22,6 +22,10 @@ input,select,textarea,button{font:inherit;padding:11px;border:1px solid #ccc;bor
 .products{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:14px}
 .card,.panel{background:white;border-radius:10px;padding:14px;box-shadow:0 2px 9px #0000000c}
 .card img{width:100%;height:155px;object-fit:contain;background:#f8fafc;border-radius:7px;cursor:zoom-in}
+.product-gallery{display:flex;gap:6px;overflow-x:auto;margin-top:7px;padding-bottom:3px}
+.product-gallery img{width:48px;height:48px;min-width:48px;object-fit:cover;border:1px solid #ddd;border-radius:5px;cursor:pointer}
+.gallery-nav{position:absolute;top:50%;transform:translateY(-50%);font-size:24px;padding:8px 13px}
+#imagePrev{left:12px}#imageNext{right:12px}
 .card h3{font-size:16px;margin:10px 0 6px}
 .price{font-weight:bold;color:#166534;font-size:18px}
 .mrp{color:#777;text-decoration:line-through;font-size:13px;margin-left:6px}
@@ -212,7 +216,9 @@ Cart: 0 items
 <!-- IMAGE FULL SCREEN -->
 <div id="imageModal" onclick="closeImage()">
 <div class="modal-controls" onclick="event.stopPropagation()">
-<button onclick="zoomImage(0.25)">+</button>
+<button id="imagePrev" class="gallery-nav" onclick="changeImage(-1);event.stopPropagation()">‹</button>
+ <button id="imageNext" class="gallery-nav" onclick="changeImage(1);event.stopPropagation()">›</button>
+ <button onclick="zoomImage(0.25)">+</button>
 <button onclick="zoomImage(-0.25)">−</button>
 <button class="close" onclick="closeImage()">✕</button>
 </div>
@@ -240,6 +246,8 @@ const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 let allProducts = [];
 let cart = [];
 let imageZoom = 1;
+let activeImageUrls = [];
+let activeImageIndex = 0;
 let productQty = {};
 let latestOrderNumber = "";
 let popupType = "";
@@ -274,7 +282,7 @@ async function loadProducts(){
 
   const {data,error} = await db
     .from("products")
-    .select("id,product_name,barcode,category,mrp,selling_price,image_url,description,is_active")
+    .select("id,product_name,barcode,category,mrp,selling_price,image_url,image_urls,description,is_active")
     .eq("is_active",true)
     .order("product_name");
 
@@ -284,7 +292,18 @@ async function loadProducts(){
     return;
   }
 
-  allProducts = data || [];
+  allProducts = (data || []).map(p => {
+    let gallery = p.image_urls;
+    if(typeof gallery === "string"){
+      try{ gallery = JSON.parse(gallery); }catch{ gallery = []; }
+    }
+    if(!Array.isArray(gallery)) gallery = [];
+    gallery = gallery.map(safeImageUrl).filter(Boolean);
+    const first = safeImageUrl(p.image_url || "");
+    if(!gallery.length && first) gallery = [first];
+    else if(first && !gallery.includes(first)) gallery.unshift(first);
+    return {...p, image_urls:gallery};
+  });
   loadCategories();
   renderProducts();
 }
@@ -321,7 +340,10 @@ function renderProducts(){
   }
 
   productsBox.innerHTML = filtered.map(p => {
-    const image = safeImageUrl(p.image_url || "");
+    const images = (Array.isArray(p.image_urls) ? p.image_urls : []).map(safeImageUrl).filter(Boolean);
+    if(!images.length){ const one = safeImageUrl(p.image_url || ""); if(one) images.push(one); }
+    const image = images[0] || "";
+    const encodedImages = encodeURIComponent(JSON.stringify(images));
     const qty = productQty[p.id] || 1;
 
     return `
@@ -330,7 +352,8 @@ function renderProducts(){
         ${image ? `
           <img src="${safe(image)}"
             alt="${safe(p.product_name)}"
-            onclick="openImage(this)">
+            onclick="openImageEncoded('${encodedImages}',0)">
+          ${images.length > 1 ? `<div class="product-gallery">${images.map((url,i)=>`<img src="${safe(url)}" alt="Product photo ${i+1}" onclick="openImageEncoded('${encodedImages}',${i})">`).join("")}</div>` : ""}
         ` : ""}
 
         <h3>${safe(p.product_name)}</h3>
@@ -410,14 +433,29 @@ function setProductQty(id,value){
 }
 
 /* IMAGE ZOOM */
-function openImage(img){
+function openImageEncoded(encoded,index){
+  try{ activeImageUrls = JSON.parse(decodeURIComponent(encoded)); }
+  catch{ activeImageUrls = []; }
+  activeImageUrls = Array.isArray(activeImageUrls) ? activeImageUrls.map(safeImageUrl).filter(Boolean) : [];
+  if(!activeImageUrls.length) return;
+  activeImageIndex = Math.max(0,Math.min(activeImageUrls.length-1,Number(index)||0));
+  showActiveImage();
+}
+
+function showActiveImage(){
   imageZoom = 1;
-
   const fullImage = document.getElementById("fullImage");
-  fullImage.src = img.src;
+  fullImage.src = activeImageUrls[activeImageIndex] || "";
   fullImage.style.transform = "scale(1)";
-
+  document.getElementById("imagePrev").style.display = activeImageUrls.length > 1 ? "block" : "none";
+  document.getElementById("imageNext").style.display = activeImageUrls.length > 1 ? "block" : "none";
   document.getElementById("imageModal").style.display = "flex";
+}
+
+function changeImage(direction){
+  if(!activeImageUrls.length) return;
+  activeImageIndex = (activeImageIndex + direction + activeImageUrls.length) % activeImageUrls.length;
+  showActiveImage();
 }
 
 function zoomImage(amount){
@@ -430,6 +468,8 @@ function zoomImage(amount){
 function closeImage(){
   document.getElementById("imageModal").style.display = "none";
   document.getElementById("fullImage").src = "";
+  activeImageUrls = [];
+  activeImageIndex = 0;
 }
 
 /* ADD TO CART */
