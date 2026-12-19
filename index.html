@@ -61,7 +61,7 @@ textarea.field{min-height:75px;resize:vertical}
 .invoice-table{width:100%;border-collapse:collapse;margin:15px 0}
 .invoice-table th,.invoice-table td{border:1px solid #ddd;padding:9px;text-align:left}
 #imageModal{display:none;position:fixed;inset:0;background:#000e;z-index:9999;align-items:center;justify-content:center;padding:15px}
-#imageModal img{max-width:95%;max-height:80vh;object-fit:contain;transition:transform .2s}
+#imageModal img{max-width:95%;max-height:80vh;object-fit:contain;transition:transform .2s;touch-action:pan-y}
 .modal-controls{position:absolute;top:15px;right:15px;display:flex;gap:8px}
 .modal-controls button{font-size:20px;padding:8px 14px}
 #imageModal .close{background:#dc2626}
@@ -471,6 +471,33 @@ function changeImage(direction){
   activeImageIndex = (activeImageIndex + direction + activeImageUrls.length) % activeImageUrls.length;
   showActiveImage();
 }
+
+/* TOUCH SWIPE TO CHANGE PRODUCT PHOTOS */
+let photoTouchStartX = 0;
+let photoTouchStartY = 0;
+let photoTouchActive = false;
+const fullImageElement = document.getElementById("fullImage");
+
+fullImageElement.addEventListener("touchstart",function(event){
+  if(!event.touches || event.touches.length !== 1) return;
+  photoTouchStartX = event.touches[0].clientX;
+  photoTouchStartY = event.touches[0].clientY;
+  photoTouchActive = true;
+},{passive:true});
+
+fullImageElement.addEventListener("touchend",function(event){
+  if(!photoTouchActive || !event.changedTouches || !event.changedTouches.length) return;
+  photoTouchActive = false;
+  const dx = event.changedTouches[0].clientX - photoTouchStartX;
+  const dy = event.changedTouches[0].clientY - photoTouchStartY;
+  if(Math.abs(dx) >= 45 && Math.abs(dx) > Math.abs(dy) * 1.2){
+    changeImage(dx < 0 ? 1 : -1);
+  }
+},{passive:true});
+
+fullImageElement.addEventListener("touchcancel",function(){
+  photoTouchActive = false;
+},{passive:true});
 
 function zoomImage(amount){
   imageZoom = Math.max(0.5,Math.min(3,imageZoom + amount));
