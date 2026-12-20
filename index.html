@@ -24,6 +24,12 @@ input,select,textarea,button{font:inherit;padding:11px;border:1px solid #ccc;bor
 .card img{width:100%;height:155px;object-fit:contain;background:#f8fafc;border-radius:7px;cursor:zoom-in}
 .product-gallery{display:flex;gap:6px;overflow-x:auto;margin-top:7px;padding-bottom:3px}
 .product-gallery img{width:48px;height:48px;min-width:48px;object-fit:cover;border:1px solid #ddd;border-radius:5px;cursor:pointer}
+.image-select-title{font-size:12px;color:#555;margin-top:9px}
+.image-select-gallery{display:flex;gap:7px;flex-wrap:wrap;margin-top:6px}
+.image-choice{display:flex;flex-direction:column;align-items:center;gap:3px;border:1px solid #ddd;border-radius:7px;padding:4px;font-size:11px;color:#333;cursor:pointer}
+.image-choice img{width:54px;height:54px;object-fit:cover;border-radius:4px;cursor:zoom-in}
+.image-choice input{width:16px;height:16px;padding:0;margin:2px;border:0;accent-color:#166534}
+.image-choice.selected{border:2px solid #166534;background:#f0fdf4}
 .gallery-nav{position:absolute;top:50%;transform:translateY(-50%);font-size:24px;padding:8px 13px}
 #imagePrev{left:12px}#imageNext{right:12px}
 .card h3{font-size:16px;margin:10px 0 6px}
@@ -249,6 +255,7 @@ let imageZoom = 1;
 let activeImageUrls = [];
 let activeImageIndex = 0;
 let productQty = {};
+let selectedProductImages = {};
 let latestOrderNumber = "";
 let popupType = "";
 
@@ -359,6 +366,21 @@ function renderProducts(){
     const image = images[0] || "";
     const encodedImages = encodeURIComponent(JSON.stringify(images));
     const qty = productQty[p.id] || 1;
+    if(!Array.isArray(selectedProductImages[p.id])){
+      selectedProductImages[p.id] = images.length === 1 ? [images[0]] : [];
+    }
+    const selected = selectedProductImages[p.id];
+    const imageChoices = images.length > 1 ? `
+      <div class="image-select-title">Select one or more photos</div>
+      <div class="image-select-gallery">
+        ${images.map((url,i)=>`
+          <label class="image-choice ${selected.includes(url)?'selected':''}">
+            <img src="${safe(url)}" alt="Product photo ${i+1}" onclick="openImageEncoded('${encodedImages}',${i});event.preventDefault();event.stopPropagation()">
+            <input type="checkbox" ${selected.includes(url)?'checked':''} onchange="toggleProductImage(${Number(p.id)},${i},this.checked)">
+            <span>Photo ${i+1}</span>
+          </label>
+        `).join("")}
+      </div>` : "";
 
     return `
       <div class="card">
@@ -367,7 +389,7 @@ function renderProducts(){
           <img src="${safe(image)}"
             alt="${safe(p.product_name)}"
             onclick="openImageEncoded('${encodedImages}',0)">
-          ${images.length > 1 ? `<div class="product-gallery">${images.map((url,i)=>`<img src="${safe(url)}" alt="Product photo ${i+1}" onclick="openImageEncoded('${encodedImages}',${i})">`).join("")}</div>` : ""}
+          ${imageChoices}
         ` : ""}
 
         <h3>${safe(p.product_name)}</h3>
@@ -414,6 +436,23 @@ function renderProducts(){
       </div>
     `;
   }).join("");
+}
+
+/* SELECT PRODUCT PHOTOS */
+function toggleProductImage(id,index,checked){
+  const product = allProducts.find(p => Number(p.id) === Number(id));
+  if(!product) return;
+  const images = (Array.isArray(product.image_urls) ? product.image_urls : []).map(safeImageUrl).filter(Boolean);
+  if(!images.length){const one=safeImageUrl(product.image_url||"");if(one)images.push(one);}
+  if(!Array.isArray(selectedProductImages[id])) selectedProductImages[id]=[];
+  const url=images[index];
+  if(!url) return;
+  if(checked){
+    if(!selectedProductImages[id].includes(url)) selectedProductImages[id].push(url);
+  }else{
+    selectedProductImages[id]=selectedProductImages[id].filter(x=>x!==url);
+  }
+  renderProducts();
 }
 
 /* PRODUCT QUANTITY */
@@ -519,13 +558,21 @@ function addToCart(id){
   if(!product) return;
 
   const qty = Number(productQty[id] || 1);
+  const images = (Array.isArray(product.image_urls) ? product.image_urls : []).map(safeImageUrl).filter(Boolean);
+  if(!images.length){const one=safeImageUrl(product.image_url||"");if(one)images.push(one);}
+  const selected = images.length === 1 ? [images[0]] : (selectedProductImages[id] || []).filter(url=>images.includes(url));
+  if(images.length > 1 && !selected.length){
+    showMessage("Please select at least one product photo before adding to cart.");
+    return;
+  }
 
   const existing = cart.find(x => x.id === id);
 
   if(existing){
     existing.quantity += qty;
+    existing.selected_image_urls = [...new Set([...(existing.selected_image_urls||[]),...selected])];
   }else{
-    cart.push({...product,quantity:qty});
+    cart.push({...product,quantity:qty,selected_image_urls:selected});
   }
 
   productQty[id] = 1;
@@ -585,6 +632,7 @@ function renderCart(){
     <div class="cart-item">
 
       <strong>${safe(item.product_name)}</strong>
+      <div style="font-size:12px;color:#555;margin:4px 0">Selected photos: ${(item.selected_image_urls||[]).length}</div>
 
       ₹${Number(item.selling_price).toFixed(2)} each
 
@@ -784,7 +832,8 @@ async function placeOrder(){
 
   const items = cart.map(item => ({
     product_id:item.id,
-    quantity:item.quantity
+    quantity:item.quantity,
+    selected_image_urls:item.selected_image_urls || []
   }));
 
   const invoiceItems = cart.map(item => ({
