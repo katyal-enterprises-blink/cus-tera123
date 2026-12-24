@@ -19,11 +19,17 @@ input,select,textarea,button{font:inherit;padding:11px;border:1px solid #ccc;bor
 .controls input{flex:1;min-width:180px}
 .controls select{min-width:150px;background:white}
 .layout{display:grid;grid-template-columns:1fr 340px;gap:18px;align-items:start}
-.products{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:14px}
+.products{display:grid;grid-template-columns:1fr;gap:14px}
 .card,.panel{background:white;border-radius:10px;padding:14px;box-shadow:0 2px 9px #0000000c}
 .card img{width:100%;height:155px;object-fit:contain;background:#f8fafc;border-radius:7px;cursor:zoom-in}
 .product-gallery{display:flex;gap:6px;overflow-x:auto;margin-top:7px;padding-bottom:3px}
 .product-gallery img{width:48px;height:48px;min-width:48px;object-fit:cover;border:1px solid #ddd;border-radius:5px;cursor:pointer}
+.image-select-title{font-size:12px;color:#555;margin-top:9px}
+.image-select-gallery{display:flex;gap:9px;flex-wrap:wrap;margin-top:7px;align-items:flex-start}
+.image-choice{display:flex;flex-direction:column;align-items:center;gap:3px;border:1px solid #ddd;border-radius:7px;padding:5px;font-size:11px;color:#333;cursor:pointer;min-width:94px}
+.image-choice img{width:84px;height:56px;object-fit:contain;background:#f8fafc;border-radius:4px;cursor:zoom-in}
+.image-choice input{width:16px;height:16px;padding:0;margin:2px;border:0;accent-color:#166534}
+.image-choice.selected{border:2px solid #166534;background:#f0fdf4}
 .gallery-nav{position:absolute;top:50%;transform:translateY(-50%);font-size:24px;padding:8px 13px}
 #imagePrev{left:12px}#imageNext{right:12px}
 .card h3{font-size:16px;margin:10px 0 6px}
@@ -75,6 +81,11 @@ textarea.field{min-height:75px;resize:vertical}
 .popup-box button{width:100%;padding:12px;margin-top:9px}
 .popup-box .secondary{background:#64748b}
 
+/* BACK TO TOP — kept separate from mobile cart bar */
+#backToTop{position:fixed;right:18px;bottom:20px;z-index:7999;width:44px;height:44px;border-radius:50%;padding:0;font-size:22px;line-height:44px;background:#172554;box-shadow:0 3px 12px #0003;display:none}
+#backToTop.show{display:block}
+@media(max-width:750px){#backToTop{bottom:82px;right:14px}}
+
 /* MOBILE FIXED CART */
 #mobileCartBar{
 display:none;
@@ -97,7 +108,7 @@ gap:10px
 @media(max-width:750px){
 .layout{grid-template-columns:1fr}
 .panel{position:static}
-.products{grid-template-columns:repeat(2,minmax(0,1fr))}
+.products{grid-template-columns:1fr}
 #mobileCartBar{display:flex}
 body{padding-bottom:70px}
 main{padding-bottom:15px}
@@ -242,6 +253,8 @@ padding:10px;
 
 </main>
 
+<button id="backToTop" type="button" aria-label="Back to top" title="Back to top" onclick="window.scrollTo({top:0,behavior:'smooth'})">↑</button>
+
 <!-- MOBILE CART BAR -->
 <div id="mobileCartBar">
 <div id="mobileCartInfo">
@@ -287,6 +300,7 @@ let imageZoom = 1;
 let activeImageUrls = [];
 let activeImageIndex = 0;
 let productQty = {};
+let selectedProductImages = {};
 let latestOrderNumber = "";
 let lastTrackedOrder = null;
 let popupType = "";
@@ -315,7 +329,7 @@ function safeImageUrl(value){
   }
 }
 
-/* LOAD PRODUCTS */
+/* LOAD PRODUCTS — newest products first */
 async function loadProducts(){
   productsBox.textContent = "Loading products...";
 
@@ -323,7 +337,7 @@ async function loadProducts(){
     .from("products")
     .select("id,product_name,barcode,category,mrp,selling_price,image_url,image_urls,description,is_active")
     .eq("is_active",true)
-    .order("product_name");
+    .order("created_at",{ascending:false});
 
   if(error){
     productsBox.textContent = "Unable to load products. Please refresh.";
@@ -369,7 +383,6 @@ function renderProducts(){
     const matchesSearch =
       (p.product_name || "").toLowerCase().includes(search) ||
       (p.barcode || "").toLowerCase().includes(search);
-
     return matchesSearch && (!category || p.category === category);
   });
 
@@ -384,61 +397,63 @@ function renderProducts(){
     const image = images[0] || "";
     const encodedImages = encodeURIComponent(JSON.stringify(images));
     const qty = productQty[p.id] || 1;
+    if(!Array.isArray(selectedProductImages[p.id])){
+      selectedProductImages[p.id] = images.length === 1 ? [images[0]] : [];
+    }
+    const selected = selectedProductImages[p.id];
+    const imageChoices = images.length > 1 ? `
+      <div class="image-select-title">Select one or more photos</div>
+      <div class="image-select-gallery">
+        ${images.map((url,i)=>`
+          <label class="image-choice ${selected.includes(url)?'selected':''}">
+            <img src="${safe(url)}" alt="Product photo ${i+1}" onclick="openImageEncoded('${encodedImages}',${i});event.preventDefault();event.stopPropagation()">
+            <input type="checkbox" ${selected.includes(url)?'checked':''} onchange="toggleProductImage(${Number(p.id)},${i},this.checked)">
+            <span>Photo ${i+1}</span>
+          </label>
+        `).join("")}
+      </div>` : "";
 
     return `
       <div class="card">
-
         ${image ? `
-          <img src="${safe(image)}"
-            alt="${safe(p.product_name)}"
-            onclick="openImageEncoded('${encodedImages}',0)">
-          ${images.length > 1 ? `<div class="product-gallery">${images.map((url,i)=>`<img src="${safe(url)}" alt="Product photo ${i+1}" onclick="openImageEncoded('${encodedImages}',${i})">`).join("")}</div>` : ""}
+          <img src="${safe(image)}" alt="${safe(p.product_name)}" onclick="openImageEncoded('${encodedImages}',0)">
+          ${imageChoices}
         ` : ""}
-
         <h3>${safe(p.product_name)}</h3>
-
         <div>${safe(p.category || "")}</div>
-
         ${p.description && String(p.description).trim() ? `
-          <p style="font-size:13px;color:#555;margin:7px 0;line-height:1.5;white-space:pre-wrap;">
-            ${safe(p.description)}
-          </p>
+          <p style="font-size:13px;color:#555;margin:7px 0;line-height:1.5;white-space:pre-wrap;">${safe(p.description)}</p>
         ` : ""}
-
         <p>
-          <span class="price">
-            ₹${Number(p.selling_price || 0).toFixed(2)}
-          </span>
-          ${p.mrp ? `
-            <span class="mrp">
-              ₹${Number(p.mrp).toFixed(2)}
-            </span>
-          ` : ""}
+          <span class="price">₹${Number(p.selling_price || 0).toFixed(2)}</span>
+          ${p.mrp ? `<span class="mrp">₹${Number(p.mrp).toFixed(2)}</span>` : ""}
         </p>
-
         <div class="qty-label">Select Quantity</div>
-
         <div class="product-qty">
           <button onclick="changeProductQty(${Number(p.id)},-1)">−</button>
-
-          <input type="number"
-            min="1"
-            max="9999"
-            step="1"
-            value="${qty}"
-            onchange="setProductQty(${Number(p.id)},this.value)">
-
+          <input type="number" min="1" max="9999" step="1" value="${qty}" onchange="setProductQty(${Number(p.id)},this.value)">
           <button onclick="changeProductQty(${Number(p.id)},1)">+</button>
         </div>
-
-        <button class="add"
-          onclick="addToCart(${Number(p.id)})">
-          Add to Cart
-        </button>
-
-      </div>
-    `;
+        <button class="add" onclick="addToCart(${Number(p.id)})">Add to Cart</button>
+      </div>`;
   }).join("");
+}
+
+/* SELECT PRODUCT PHOTOS */
+function toggleProductImage(id,index,checked){
+  const product = allProducts.find(p => Number(p.id) === Number(id));
+  if(!product) return;
+  const images = (Array.isArray(product.image_urls) ? product.image_urls : []).map(safeImageUrl).filter(Boolean);
+  if(!images.length){const one=safeImageUrl(product.image_url||"");if(one)images.push(one);}
+  if(!Array.isArray(selectedProductImages[id])) selectedProductImages[id]=[];
+  const url=images[index];
+  if(!url) return;
+  if(checked){
+    if(!selectedProductImages[id].includes(url)) selectedProductImages[id].push(url);
+  }else{
+    selectedProductImages[id]=selectedProductImages[id].filter(x=>x!==url);
+  }
+  renderProducts();
 }
 
 /* PRODUCT QUANTITY */
@@ -497,6 +512,26 @@ function changeImage(direction){
   showActiveImage();
 }
 
+/* TOUCH SWIPE TO CHANGE PRODUCT PHOTOS */
+let photoTouchStartX = 0;
+let photoTouchStartY = 0;
+let photoTouchActive = false;
+const fullImageElement = document.getElementById("fullImage");
+fullImageElement.addEventListener("touchstart",function(event){
+  if(!event.touches || event.touches.length !== 1) return;
+  photoTouchStartX = event.touches[0].clientX;
+  photoTouchStartY = event.touches[0].clientY;
+  photoTouchActive = true;
+},{passive:true});
+fullImageElement.addEventListener("touchend",function(event){
+  if(!photoTouchActive || !event.changedTouches || !event.changedTouches.length) return;
+  photoTouchActive = false;
+  const dx = event.changedTouches[0].clientX - photoTouchStartX;
+  const dy = event.changedTouches[0].clientY - photoTouchStartY;
+  if(Math.abs(dx) >= 45 && Math.abs(dx) > Math.abs(dy) * 1.2) changeImage(dx < 0 ? 1 : -1);
+},{passive:true});
+fullImageElement.addEventListener("touchcancel",function(){photoTouchActive=false;},{passive:true});
+
 function zoomImage(amount){
   imageZoom = Math.max(0.5,Math.min(3,imageZoom + amount));
 
@@ -513,21 +548,24 @@ function closeImage(){
 
 /* ADD TO CART */
 function addToCart(id){
-  const product = allProducts.find(p => p.id === id);
+  const product = allProducts.find(p => Number(p.id) === Number(id));
   if(!product) return;
-
   const qty = Number(productQty[id] || 1);
-
-  const existing = cart.find(x => x.id === id);
-
+  const images = (Array.isArray(product.image_urls) ? product.image_urls : []).map(safeImageUrl).filter(Boolean);
+  if(!images.length){const one=safeImageUrl(product.image_url||"");if(one)images.push(one);}
+  const selected = images.length === 1 ? [images[0]] : (selectedProductImages[id] || []).filter(url=>images.includes(url));
+  if(images.length > 1 && !selected.length){
+    showMessage("Please select at least one product photo before adding to cart.");
+    return;
+  }
+  const existing = cart.find(x => Number(x.id) === Number(id));
   if(existing){
     existing.quantity += qty;
+    existing.selected_image_urls = [...new Set([...(existing.selected_image_urls||[]),...selected])];
   }else{
-    cart.push({...product,quantity:qty});
+    cart.push({...product,quantity:qty,selected_image_urls:selected});
   }
-
   productQty[id] = 1;
-
   renderCart();
   renderProducts();
 }
@@ -583,6 +621,7 @@ function renderCart(){
     <div class="cart-item">
 
       <strong>${safe(item.product_name)}</strong>
+      <div style="font-size:12px;color:#555;margin:4px 0">Selected photos: ${(item.selected_image_urls||[]).length}</div>
 
       ₹${Number(item.selling_price).toFixed(2)} each
 
@@ -785,7 +824,8 @@ async function placeOrder(){
 
   const items = cart.map(item => ({
     product_id:item.id,
-    quantity:item.quantity
+    quantity:item.quantity,
+    selected_image_urls:item.selected_image_urls || []
   }));
 
   const invoiceItems = cart.map(item => ({
@@ -824,6 +864,7 @@ async function placeOrder(){
 
     cart = [];
     productQty = {};
+    selectedProductImages = {};
 
     renderCart();
     renderProducts();
@@ -892,7 +933,20 @@ function showInvoice(order,name,phone,address,items){
   invoice.classList.add("invoice-print");
   invoice.style.display = "block";
   const qrImage = document.getElementById("invoiceQr");
-  invoiceReady = qrImage.decode ? qrImage.decode().catch(() => {}) : Promise.resolve();
+  invoiceReady = new Promise((resolve,reject) => {
+    const verify = () => qrImage.naturalWidth > 0
+      ? resolve()
+      : reject(new Error("Google Pay QR image could not be loaded. Please try again."));
+    if(qrImage.complete){
+      verify();
+      return;
+    }
+    qrImage.addEventListener("load",verify,{once:true});
+    qrImage.addEventListener("error",() => reject(new Error("Google Pay QR image could not be loaded. Please try again.")),{once:true});
+  });
+  if(qrImage.decode){
+    invoiceReady = invoiceReady.then(() => qrImage.decode());
+  }
 }
 
 function viewTrackedInvoice(){
@@ -911,8 +965,17 @@ function viewTrackedInvoice(){
 }
 
 async function printCustomerInvoice(){
-  await invoiceReady;
-  window.print();
+  try{
+    await invoiceReady;
+    const qrImage = document.getElementById("invoiceQr");
+    if(!qrImage || !qrImage.complete || qrImage.naturalWidth === 0){
+      throw new Error("Google Pay QR is not ready. Please reopen the invoice and try again.");
+    }
+    window.print();
+  }catch(error){
+    console.error(error);
+    alert(error.message || "Invoice is not ready to print. Please try again.");
+  }
 }
 
 /* POPUP FUNCTIONS */
@@ -995,6 +1058,13 @@ function goToTracking(){
 document.getElementById("search").addEventListener("input",renderProducts);
 
 document.getElementById("category").addEventListener("change",renderProducts);
+
+/* BACK TO TOP VISIBILITY */
+const backToTopButton = document.getElementById("backToTop");
+window.addEventListener("scroll",() => {
+  if(window.scrollY > 350) backToTopButton.classList.add("show");
+  else backToTopButton.classList.remove("show");
+},{passive:true});
 
 /* INITIALIZE */
 renderCart();
